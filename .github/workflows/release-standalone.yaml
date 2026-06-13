@@ -162,6 +162,23 @@ jobs:
             return $tool
           }
 
+          function Resolve-ToolOrPath {
+            param([string]$ToolName, [string]$HintPattern, [string[]]$AlternativePaths)
+            $tool = Resolve-Tool -ToolName $ToolName -HintPattern $HintPattern
+            if (-not $tool) {
+              foreach ($path in $AlternativePaths) {
+                if (Test-Path $path) {
+                  $tool = (Get-Command $path -ErrorAction SilentlyContinue).Source
+                  if (-not $tool) {
+                    $tool = $path
+                  }
+                  break
+                }
+              }
+            }
+            return $tool
+          }
+
           if (-not $env:ChocolateyInstall) {
             $env:ChocolateyInstall = "$env:ProgramData\chocolatey"
           }
@@ -204,7 +221,10 @@ jobs:
 
           Copy-Item -Path $binaryFromZip.FullName -Destination $binaryName -Force
 
-          $makensis = Resolve-Tool -ToolName "makensis.exe" -HintPattern "makensis.exe"
+          $makensis = Resolve-ToolOrPath -ToolName "makensis.exe" -HintPattern "makensis.exe" -AlternativePaths @(
+            "$env:ProgramFiles\NSIS\makensis.exe",
+            "$env:ProgramFiles(x86)\NSIS\makensis.exe"
+          )
           if (-not $makensis) {
             throw "Could not find makensis.exe after Chocolatey install."
           }
@@ -227,11 +247,23 @@ jobs:
             -Path "$installerFile" `
             -Destination "release-artifacts/$installerFile"
 
-          $candle = Resolve-Tool -ToolName "candle.exe" -HintPattern "candle.exe"
-          $light = Resolve-Tool -ToolName "light.exe" -HintPattern "light.exe"
+          $candle = Resolve-ToolOrPath -ToolName "candle.exe" -HintPattern "candle.exe" -AlternativePaths @(
+            "${env:ProgramFiles}\WiX Toolset v3.11\bin\candle.exe",
+            "${env:ProgramFiles}\WiX Toolset v4\bin\candle.exe",
+            "${env:ProgramFiles(x86)}\WiX Toolset v3.11\bin\candle.exe",
+            "${env:ProgramFiles(x86)}\WiX Toolset v4\bin\candle.exe"
+          )
+          $light = Resolve-ToolOrPath -ToolName "light.exe" -HintPattern "light.exe" -AlternativePaths @(
+            "${env:ProgramFiles}\WiX Toolset v3.11\bin\light.exe",
+            "${env:ProgramFiles}\WiX Toolset v4\bin\light.exe",
+            "${env:ProgramFiles(x86)}\WiX Toolset v3.11\bin\light.exe",
+            "${env:ProgramFiles(x86)}\WiX Toolset v4\bin\light.exe"
+          )
           if (-not $candle -or -not $light) {
             throw "WiX tooling (candle.exe/light.exe) not found on runner."
           }
+          Write-Host "Using candle: $candle"
+          Write-Host "Using light: $light"
 
           $wixObj = "${{ matrix.target }}-${{ matrix.goos }}-${{ matrix.goarch }}.wixobj"
           $serviceArgs = '${{ matrix.msi_args }}'
