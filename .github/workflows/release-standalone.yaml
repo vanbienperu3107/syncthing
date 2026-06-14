@@ -208,6 +208,25 @@ jobs:
           }
           New-Item -ItemType Directory -Path $stagingDir | Out-Null
 
+          function Copy-ZipEntry {
+            param(
+              [Parameter(Mandatory = $true)]$Entry,
+              [Parameter(Mandatory = $true)] [string]$Destination
+            )
+            $parentDir = Split-Path -Parent $Destination
+            if ($parentDir) {
+              New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
+            }
+            $entryStream = $Entry.Open()
+            $fileStream = [System.IO.File]::OpenWrite($Destination)
+            try {
+              $entryStream.CopyTo($fileStream)
+            } finally {
+              $entryStream.Dispose()
+              $fileStream.Dispose()
+            }
+          }
+
           $fallbackFolder = Join-Path $stagingDir "extracted"
           if (Test-Path $fallbackFolder) {
             Remove-Item -Recurse -Force $fallbackFolder
@@ -256,7 +275,7 @@ jobs:
             }
             Write-Host "Using binary '$($binaryFromZip.Name)' from zip entries."
             $binaryFromZipPath = Join-Path $stagingDir $binaryName
-            $binaryFromZip.ExtractToFile($binaryFromZipPath, $true)
+            Copy-ZipEntry -Entry $binaryFromZip -Destination $binaryFromZipPath
           }
 
           if (-not (Test-Path $binaryFromZipPath)) {
