@@ -208,75 +208,27 @@ jobs:
           }
           New-Item -ItemType Directory -Path $stagingDir | Out-Null
 
-          function Copy-ZipEntry {
-            param(
-              [Parameter(Mandatory = $true)]$Entry,
-              [Parameter(Mandatory = $true)] [string]$Destination
-            )
-            $parentDir = Split-Path -Parent $Destination
-            if ($parentDir) {
-              New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
-            }
-            $entryStream = $Entry.Open()
-            $fileStream = [System.IO.File]::OpenWrite($Destination)
-            try {
-              $entryStream.CopyTo($fileStream)
-            } finally {
-              $entryStream.Dispose()
-              $fileStream.Dispose()
-            }
-          }
-
           $fallbackFolder = Join-Path $stagingDir "extracted"
           if (Test-Path $fallbackFolder) {
             Remove-Item -Recurse -Force $fallbackFolder
           }
+          New-Item -ItemType Directory -Path $fallbackFolder | Out-Null
+          Expand-Archive -Path $zipArtifact.FullName -DestinationPath $fallbackFolder -Force
 
-          $zipArchive = $null
-          $zipEntries = @()
-          try {
-            $zipArchive = [System.IO.Compression.ZipFile]::OpenRead($zipArtifact.FullName)
-            $zipEntries = @($zipArchive.Entries | Where-Object { -not [string]::IsNullOrWhiteSpace($_.Name) -and -not $_.FullName.EndsWith("/") -and -not $_.FullName.EndsWith("\") })
-          } finally {
-            if ($zipArchive) {
-              $zipArchive.Dispose()
-            }
-          }
-
-          if (-not $zipEntries -or $zipEntries.Count -eq 0) {
-            Write-Host "Could not inspect zip contents in $($zipArtifact.FullName). Falling back to Expand-Archive."
-            New-Item -ItemType Directory -Path $fallbackFolder | Out-Null
-            Expand-Archive -Path $zipArtifact.FullName -DestinationPath $fallbackFolder -Force
-
-            $fallbackMatches = Get-ChildItem -Path $fallbackFolder -Recurse -Filter "*.exe" -File -ErrorAction SilentlyContinue
-            if (-not $fallbackMatches -or $fallbackMatches.Count -eq 0) {
-              Write-Host "Archive entries:"
+          $binaryFromZip = Get-ChildItem -Path $fallbackFolder -Recurse -Filter $binaryName -File -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $binaryFromZip) {
+            Write-Host "Exact match '$binaryName' not found after extraction. Searching for first *.exe."
+            $binaryFromZip = Get-ChildItem -Path $fallbackFolder -Recurse -Filter "*.exe" -File -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $binaryFromZip) {
+              Write-Host "Extracted files:"
               Get-ChildItem -Path $fallbackFolder -Recurse -File | ForEach-Object { Write-Host " - $($_.FullName)" }
               throw "Could not locate any installer binary inside $($zipArtifact.FullName)"
             }
-            $binaryFromZip = $fallbackMatches | Where-Object { $_.Name -ieq $binaryName } | Select-Object -First 1
-            if (-not $binaryFromZip) {
-              $binaryFromZip = $fallbackMatches | Select-Object -First 1
-              Write-Host "Exact match '$binaryName' not found. Using '$($binaryFromZip.Name)' from expanded archive."
-            } else {
-              Write-Host "Using exact match '$($binaryFromZip.Name)' from expanded archive."
-            }
-            $binaryFromZipPath = $binaryFromZip.FullName
+            Write-Host "Using fallback binary '$($binaryFromZip.Name)' from expanded archive."
           } else {
-            $binaryFromZip = $zipEntries | Where-Object { $_.Name -ieq $binaryName } | Select-Object -First 1
-            if (-not $binaryFromZip) {
-              Write-Host "Exact match '$binaryName' not found inside $($zipArtifact.FullName). Trying fallback to first exe in archive."
-              $binaryFromZip = $zipEntries | Where-Object { $_.Name -like "*.exe" } | Select-Object -First 1
-              if (-not $binaryFromZip) {
-                Write-Host "Archive entries:"
-                $zipEntries | ForEach-Object { Write-Host " - $($_.FullName)" }
-                throw "Could not locate any installer binary inside $($zipArtifact.FullName)"
-              }
-            }
-            Write-Host "Using binary '$($binaryFromZip.Name)' from zip entries."
-            $binaryFromZipPath = Join-Path $stagingDir $binaryName
-            Copy-ZipEntry -Entry $binaryFromZip -Destination $binaryFromZipPath
+            Write-Host "Using exact match '$($binaryFromZip.Name)' from expanded archive."
           }
+          $binaryFromZipPath = $binaryFromZip.FullName
 
           if (-not (Test-Path $binaryFromZipPath)) {
             throw "Could not extract installer binary to $binaryFromZipPath."
