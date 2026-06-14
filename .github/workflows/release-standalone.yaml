@@ -198,28 +198,50 @@ jobs:
             throw "Could not find Windows build zip in release-artifacts."
           }
 
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+
           $stagingDir = "release-artifacts\\installer-binary"
           if (Test-Path $stagingDir) {
             Remove-Item -Recurse -Force $stagingDir
           }
           New-Item -ItemType Directory -Path $stagingDir | Out-Null
-          Expand-Archive -Path $zipArtifact.FullName -DestinationPath $stagingDir -Force
 
-          $binaryFromZip = Get-ChildItem -Path $stagingDir -Filter $binaryName -Recurse -File -ErrorAction SilentlyContinue |
-            Select-Object -First 1
+          $zipArchive = $null
+          try {
+            $zipArchive = [System.IO.Compression.ZipFile]::OpenRead($zipArtifact.FullName)
+            $zipEntries = @($zipArchive.Entries | Where-Object { -not $_.FullName.EndsWith("/") })
+          } finally {
+            if ($zipArchive) {
+              $zipArchive.Dispose()
+            }
+          }
+
+          if (-not $zipEntries -or $zipEntries.Count -eq 0) {
+            throw "Could not inspect zip contents in $($zipArtifact.FullName)."
+          }
+
+          $binaryFromZip = $zipEntries | Where-Object { $_.Name -ieq $binaryName } | Select-Object -First 1
           if (-not $binaryFromZip) {
             Write-Host "Exact match '$binaryName' not found inside $($zipArtifact.FullName). Trying fallback to first exe in archive."
-            $binaryFromZip = Get-ChildItem -Path $stagingDir -Filter "*.exe" -Recurse -File -ErrorAction SilentlyContinue |
-              Select-Object -First 1
+            $binaryFromZip = $zipEntries | Where-Object { $_.Name -like "*.exe" } | Select-Object -First 1
             if (-not $binaryFromZip) {
-              Write-Host "Archive contents:"
-              Get-ChildItem -Path $stagingDir -Recurse -File | ForEach-Object { Write-Host " - $($_.FullName)" }
+              Write-Host "Archive entries:"
+              $zipEntries | ForEach-Object { Write-Host " - $($_.FullName)" }
               throw "Could not locate any installer binary inside $($zipArtifact.FullName)"
             }
             Write-Host "Using fallback binary '$($binaryFromZip.Name)'."
           }
 
-          Copy-Item -Path $binaryFromZip.FullName -Destination $binaryName -Force
+          $binaryFromZipPath = Join-Path $stagingDir $binaryName
+          $binaryFromZip.ExtractToFile($binaryFromZipPath, $true)
+
+          $binaryCopyTargets = @(
+            Join-Path (Get-Location) $binaryName,
+            Join-Path (Join-Path (Get-Location) "deploy/windows") $binaryName
+          )
+          foreach ($binaryTarget in $binaryCopyTargets) {
+            Copy-Item -Path $binaryFromZipPath -Destination $binaryTarget -Force
+          }
 
           $makensis = Resolve-ToolOrPath -ToolName "makensis.exe" -HintPattern "makensis.exe" -AlternativePaths @(
             "$env:ProgramFiles\NSIS\makensis.exe",
